@@ -17,7 +17,6 @@ import {
   Image,
   TouchableWithoutFeedback,
   FlatList,
-  ScrollView,
   Alert,
   Platform,
   Share,
@@ -443,11 +442,7 @@ function PersonalPaymentsScreen() {
                 </View>
 
                 {selectedPayment && (
-                  <ScrollView
-                    style={{ width: '100%' }}
-                    contentContainerStyle={styles.qrScrollContent}
-                    showsVerticalScrollIndicator={false}
-                  >
+                  <View style={styles.qrBody}>
                     <View style={styles.qrAmountBox}>
                       <Text style={styles.qrAmountLabel}>Số tiền cần chuyển:</Text>
                       <Text style={styles.qrAmountValue}>
@@ -595,7 +590,7 @@ function PersonalPaymentsScreen() {
                         style={{ flex: 1 }}
                       />
                     </View>
-                  </ScrollView>
+                  </View>
                 )}
               </ModalCard>
             </TouchableWithoutFeedback>
@@ -861,7 +856,8 @@ const styles = StyleSheet.create({
     width: '100%',
     marginTop: spacing.xs,
   },
-  qrScrollContent: {
+  qrBody: {
+    width: '100%',
     alignItems: 'center',
     paddingBottom: spacing.xs,
   },

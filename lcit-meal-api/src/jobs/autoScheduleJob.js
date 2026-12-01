@@ -100,7 +100,7 @@ const findActiveHolidayEvent = (events, dateStr) =>
  *     duyệt che phủ ngày đó, tự tạo đăng ký "confirmed" cho họ theo cấu
  *     hình (`auto_register_enabled`, `auto_register_start_day`).
  *
- * Chỉ chạy khi cấu hình `auto_register_enabled` (system_setting) = "1".
+ * Các lượt tự động chỉ chạy khi `auto_register_enabled` = "1".
  *
  * LƯU Ý: cron thật (20:00 hàng ngày, đúng `auto_register_start_day`) luôn
  * chạy cho THÁNG HIỆN TẠI (không truyền `targetMonth`). Muốn chạy thủ công
@@ -110,9 +110,9 @@ const findActiveHolidayEvent = (events, dateStr) =>
  * Nếu không truyền `month`, mặc định lấy tháng hiện tại theo giờ VN.
  *
  * @param {string=} targetMonth - "YYYY-MM", mặc định = tháng hiện tại
- * @param {{ fromDate?: string, users?: object[] }} options - Giới hạn ngày và người được tạo bù.
+ * @param {{ fromDate?: string, users?: object[], manual?: boolean }} options
  */
-async function runAutoSchedule(targetMonth, { fromDate, users: selectedUsers } = {}) {
+async function runAutoSchedule(targetMonth, { fromDate, users: selectedUsers, manual = false } = {}) {
   if (fromDate !== undefined) {
     const parsed = typeof fromDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fromDate)
       ? new Date(`${fromDate}T00:00:00Z`) : null;
@@ -120,13 +120,15 @@ async function runAutoSchedule(targetMonth, { fromDate, users: selectedUsers } =
       throw new Error('fromDate must be a valid YYYY-MM-DD date');
     }
   }
-  const enabledSetting = await systemSettingRepository
-    .getByKey("auto_register_enabled")
-    .catch(() => null);
+  if (!manual) {
+    const enabledSetting = await systemSettingRepository
+      .getByKey("auto_register_enabled")
+      .catch(() => null);
 
-  if (!enabledSetting || enabledSetting.typedValue !== true) {
-    console.log("[autoSchedule] auto_register_enabled = false, bỏ qua.");
-    return { skipped: true };
+    if (enabledSetting?.typedValue !== true) {
+      console.log("[autoSchedule] auto_register_enabled = false, bỏ qua.");
+      return { skipped: true };
+    }
   }
 
   const month = targetMonth || getVietnamDate().slice(0, 7);

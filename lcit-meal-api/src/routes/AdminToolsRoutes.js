@@ -25,7 +25,7 @@ router.post(
   authorize(ROLE.ADMIN, ROLE.MANAGER),
   async (req, res, next) => {
     try {
-      const result = await runAutoSchedule(req.query.month);
+      const result = await runAutoSchedule(req.query.month, { manual: true });
       return ApiResponse.success(res, result);
     } catch (error) {
       next(error);
