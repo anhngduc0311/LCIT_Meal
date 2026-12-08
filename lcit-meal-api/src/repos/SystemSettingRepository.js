@@ -1,7 +1,15 @@
 const pool = require("../config/database");
 const SystemSetting = require("../models/SystemSetting");
+const { SETTING_KEY } = require("../constants/SystemSetting");
 
 const DEFAULT_SETTINGS = [
+  [
+    SETTING_KEY.PAYMENT_AUTO_CONFIRM_PROOF,
+    "0",
+    "Tự xác nhận thanh toán khi gửi ảnh",
+    "boolean",
+    "Khi bật, hóa đơn được ghi nhận đã thanh toán ngay khi người dùng gửi ảnh xác nhận. Ảnh không được đối soát với ngân hàng.",
+  ],
   [
     "auto_register_start_day",
     "1",
@@ -21,7 +29,7 @@ const DEFAULT_SETTINGS = [
     "1",
     "Nhắc thanh toán",
     "boolean",
-    "Gửi thông báo khi đến hạn và nhắc hằng ngày.",
+    "Nhắc tiền ăn đến hạn tối đa một lần mỗi 7 ngày cho từng người.",
   ],
   [
     "payment_qr_image",

@@ -1,5 +1,6 @@
 const pool = require("../config/database");
 const Payment = require("../models/Payment");
+const PAYMENT_STATUS = require("../constants/Payment");
 
 const PAYMENT_SELECT_FIELDS = `
     p.id,
@@ -67,13 +68,13 @@ class PaymentRepository {
     return { created, cutoff };
   }
 
-  async getMealLedgerDays(userId, now = new Date()) {
+  async getMealLedgerDays(userId, now = new Date(), connection = pool) {
     const { date: today } = require('../ultis/monthlyBilling').vietnamClock(now);
-    const [settings] = await pool.query("SELECT setting_key, setting_value FROM system_setting WHERE setting_key IN ('meal_price','guest_meal_price')");
+    const [settings] = await connection.query("SELECT setting_key, setting_value FROM system_setting WHERE setting_key IN ('meal_price','guest_meal_price')");
     const value = key => Number(settings.find(s => s.setting_key === key)?.setting_value);
     const price = value('meal_price'), guestPrice = value('guest_meal_price');
     if (![price, guestPrice].every(n => Number.isFinite(n) && n >= 0)) throw new Error('Chưa cấu hình đơn giá suất ăn');
-    const [rows] = await pool.query(`SELECT m.meal_date AS date, COUNT(*) AS staff, SUM(r.guest_count) AS guests
+    const [rows] = await connection.query(`SELECT m.meal_date AS date, COUNT(*) AS staff, SUM(r.guest_count) AS guests
       FROM meal_registration r JOIN meal m ON m.id=r.meal_id
       WHERE r.user_id=? AND r.status IN ('confirmed','completed') AND m.is_cancelled=0 AND m.status='active' AND m.meal_date<=?
       GROUP BY m.meal_date ORDER BY m.meal_date`, [userId, today]);
@@ -109,8 +110,8 @@ class PaymentRepository {
   }
 
   // Lịch sử thanh toán của riêng 1 nhân viên (API "của tôi")
-  async listByUser(userId) {
-    const [rows] = await pool.query(
+  async listByUser(userId, connection = pool) {
+    const [rows] = await connection.query(
       `
       SELECT ${PAYMENT_SELECT_FIELDS}
       ${PAYMENT_JOIN_USER}
@@ -127,7 +128,7 @@ class PaymentRepository {
     const [rows] = await pool.query(`
       SELECT ${PAYMENT_SELECT_FIELDS}
       ${PAYMENT_JOIN_USER}
-      WHERE p.status IN ('unpaid', 'overdue') AND u.status = '1'
+      WHERE p.status IN ('unpaid', 'overdue') AND p.is_paid = 0 AND u.status = '1'
       ORDER BY p.user_id, p.payment_date DESC
     `);
     return rows.map((row) => new Payment(row));
@@ -205,22 +206,22 @@ class PaymentRepository {
   }
 
   // Cập nhật ảnh xác nhận chuyển khoản (do người dùng gửi lên)
-  async updateBillImg(id, billImg) {
-    await pool.query(
+  async saveProof(id, userId, billImg, autoConfirm) {
+    const [result] = await pool.query(
       `
             UPDATE payment
-            SET bill_img = ?
-            WHERE id = ?
+            SET bill_img = ?${autoConfirm ? ", is_paid = 1, paid_at = NOW(), paid_amount = amount, status = ?" : ""}
+            WHERE id = ? AND user_id = ? AND is_paid = 0 AND status <> ?
         `,
-      [billImg, id],
+      [billImg, ...(autoConfirm ? [PAYMENT_STATUS.PAID] : []), id, userId, PAYMENT_STATUS.PAID],
     );
 
-    return this.get(id);
+    return result.affectedRows === 1;
   }
 
   // Xác nhận đã thanh toán (kèm số tiền thực trả + ảnh hóa đơn)
   async markPaid(id, data) {
-    await pool.query(
+    const [result] = await pool.query(
       `
             UPDATE payment
             SET
@@ -229,12 +230,12 @@ class PaymentRepository {
                 paid_amount = ?,
                 bill_img = COALESCE(?, bill_img),
                 status = ?
-            WHERE id = ?
+            WHERE id = ? AND is_paid = 0 AND status <> ?
         `,
-      [data.paidAmount, data.billImg || null, data.status, id],
+      [data.paidAmount, data.billImg || null, data.status, id, PAYMENT_STATUS.PAID],
     );
 
-    return this.get(id);
+    return result.affectedRows > 0 ? this.get(id) : null;
   }
 
   async delete(id) {

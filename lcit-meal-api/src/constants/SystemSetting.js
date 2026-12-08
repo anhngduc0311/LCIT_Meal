@@ -17,6 +17,7 @@ const SETTING_KEY = {
   PAYMENT_DUE_DAY: "payment_due_day",
   PAYMENT_REMINDER_ENABLED: "payment_reminder_enabled",
   PAYMENT_QR_IMAGE: "payment_qr_image",
+  PAYMENT_AUTO_CONFIRM_PROOF: "payment_auto_confirm_proof",
   // Giờ (HH:mm) cronjob tự động chuyển suất ăn "đã đăng ký" (confirmed) đã
   // qua bữa sang "đã hoàn thành" (completed) - xem jobs/mealCompletionJob.js
   MEAL_COMPLETION_TIME: "meal_completion_time",

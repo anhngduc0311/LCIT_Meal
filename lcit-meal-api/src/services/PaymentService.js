@@ -1,6 +1,8 @@
 const fs = require("fs/promises");
 const path = require("path");
+const { randomUUID } = require("node:crypto");
 const PAYMENT_STATUS = require("../constants/Payment");
+const { SETTING_KEY } = require("../constants/SystemSetting");
 const LOG_ACTION = require("../constants/LogAction");
 const AppError = require("../ultis/AppError");
 const { buildMealLedger } = require('../ultis/mealLedger');
@@ -11,11 +13,18 @@ const ALLOWED_PROOF_MIME_TYPES = {
   "image/webp": "webp",
 };
 
+const PROOF_IMAGE_SIGNATURES = {
+  png: buffer => buffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")),
+  jpg: buffer => buffer.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex")),
+  webp: buffer => buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP",
+};
+
 class PaymentService {
-  constructor(paymentRepository, notificationService, auditLogService) {
+  constructor(paymentRepository, notificationService, auditLogService, systemSettingRepository) {
     this.paymentRepository = paymentRepository;
     this.notificationService = notificationService;
     this.auditLogService = auditLogService;
+    this.systemSettingRepository = systemSettingRepository;
   }
 
   async list() {
@@ -164,23 +173,31 @@ class PaymentService {
     }
 
     const extension = file && ALLOWED_PROOF_MIME_TYPES[file.mimetype];
-    if (!extension || !file.buffer || file.buffer.length === 0) {
+    if (!extension || !Buffer.isBuffer(file.buffer) || !PROOF_IMAGE_SIGNATURES[extension](file.buffer)) {
       throw new AppError("Vui lòng chọn ảnh chuyển khoản hợp lệ (PNG, JPG, WEBP)", 400);
     }
 
+    const setting = await this.systemSettingRepository.getByKey(SETTING_KEY.PAYMENT_AUTO_CONFIRM_PROOF);
+    const autoConfirm = setting?.typedValue === true;
     const uploadDir = path.join(__dirname, "../../public/uploads/payment-proofs");
     await fs.mkdir(uploadDir, { recursive: true });
-    const filename = `payment-${payment.id}-${Date.now()}.${extension}`;
-    await fs.writeFile(path.join(uploadDir, filename), file.buffer);
+    const filename = `payment-${payment.id}-${randomUUID()}.${extension}`;
+    const filePath = path.join(uploadDir, filename);
+    await fs.writeFile(filePath, file.buffer, { flag: "wx" });
 
     const billImg = `/uploads/payment-proofs/${filename}`;
-    const updated = await this.paymentRepository.updateBillImg(id, billImg);
+    const saved = await this.paymentRepository.saveProof(id, userId, billImg, autoConfirm);
+    if (!saved) {
+      await fs.rm(filePath, { force: true }).catch(error => console.error("Không thể dọn ảnh chuyển khoản:", error.message));
+      throw new AppError("Khoản thanh toán đã được xác nhận hoặc không còn tồn tại", 409);
+    }
+    const updated = await this.get(id);
 
     await this.logAction(
-      LOG_ACTION.ACTION_UPDATE,
+      autoConfirm ? LOG_ACTION.ACTION_MARK_PAID : LOG_ACTION.ACTION_UPDATE,
       actor,
       `payment:${id}`,
-      "Người dùng gửi ảnh xác nhận chuyển khoản",
+      autoConfirm ? "Tự xác nhận thanh toán khi người dùng gửi ảnh chuyển khoản" : "Người dùng gửi ảnh xác nhận chuyển khoản",
       payment,
       updated,
     );
@@ -192,7 +209,7 @@ class PaymentService {
   async markPaid(id, data, actor = {}) {
     const payment = await this.get(id);
 
-    if (payment.isPaid) {
+    if (payment.isPaid || payment.status === PAYMENT_STATUS.PAID) {
       throw new AppError("Khoản thanh toán này đã được xác nhận trước đó", 409);
     }
 
@@ -205,6 +222,9 @@ class PaymentService {
       billImg: data.billImg,
       status: PAYMENT_STATUS.PAID,
     });
+    if (!marked) {
+      throw new AppError("Khoản thanh toán đã được xác nhận hoặc không còn tồn tại", 409);
+    }
 
     await this.logAction(
       LOG_ACTION.ACTION_MARK_PAID,

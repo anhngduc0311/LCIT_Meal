@@ -3,76 +3,66 @@ const cron = require("node-cron");
 const PaymentRepository = require("../repos/PaymentRepository");
 const NotificationRepository = require("../repos/NotificationRepository");
 const SystemSettingRepository = require("../repos/SystemSettingRepository");
-const UserRepository = require("../repos/UserRepository");
-const NotificationService = require("../services/NotificationService");
+const { SETTING_KEY } = require("../constants/SystemSetting");
+const { vietnamClock } = require("../ultis/monthlyBilling");
+const { buildMealLedger } = require("../ultis/mealLedger");
 
 const paymentRepository = new PaymentRepository();
 const notificationRepository = new NotificationRepository();
 const systemSettingRepository = new SystemSettingRepository();
-const userRepository = new UserRepository();
-const notificationService = new NotificationService(
-  notificationRepository,
-  userRepository,
-);
-
 const TIMEZONE = "Asia/Ho_Chi_Minh";
+const TITLE = "Nhắc thanh toán tiền ăn";
+const REMINDER_INTERVAL_DAYS = 7;
+const currency = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
-const getVietnamDateParts = () => {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  return Object.fromEntries(
-    parts
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value]),
-  );
-};
-
-async function runPaymentReminder() {
+async function runPaymentReminder(now = new Date()) {
   const enabled = await systemSettingRepository.getByKey(
-    "payment_reminder_enabled",
+    SETTING_KEY.PAYMENT_REMINDER_ENABLED,
   );
   if (!enabled || enabled.typedValue !== true) return { skipped: true };
 
   const dueDay = Number(
-    (await systemSettingRepository.getByKey("payment_due_day"))?.typedValue ||
+    (await systemSettingRepository.getByKey(SETTING_KEY.PAYMENT_DUE_DAY))?.typedValue ||
       10,
   );
-  const { day } = getVietnamDateParts();
-  if (Number(day) < dueDay) return { skipped: true, reason: "before_due_day" };
+  const { date: today } = vietnamClock(now);
+  if (Number(today.slice(8)) < dueDay) return { skipped: true, reason: "before_due_day" };
 
-  const payments = await paymentRepository.listUnpaid();
-  const latestByUser = new Map();
-  for (const payment of payments) {
-    if (!latestByUser.has(payment.userId))
-      latestByUser.set(payment.userId, payment);
+  const cutoff = new Date(`${today}T00:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() - REMINDER_INTERVAL_DAYS + 1);
+  const cutoffDate = cutoff.toISOString().slice(0, 10);
+  const duePayments = (await paymentRepository.listUnpaid()).filter(payment => payment.paymentDate <= today);
+  const userIds = new Set(duePayments.map(payment => payment.userId));
+  for (const payment of duePayments) {
+    if (payment.status === "unpaid" && payment.paymentDate < today) {
+      await paymentRepository.markOverdue(payment.id);
+    }
   }
 
   let sent = 0;
-  for (const payment of latestByUser.values()) {
-    if (payment.status === "unpaid")
-      await paymentRepository.markOverdue(payment.id);
-    if (
-      await notificationRepository.hasPaymentReminderToday(
-        payment.userId,
-        payment.id,
-      )
-    )
-      continue;
+  for (const userId of userIds) {
+    const notification = await notificationRepository.createPaymentReminderIfDue(userId, TITLE, cutoffDate, async connection => {
+      const payments = await paymentRepository.listByUser(userId, connection);
+      const open = payments.filter(payment =>
+        !payment.isPaid && ["unpaid", "overdue"].includes(payment.status));
+      const dueMonths = new Set(open.filter(payment => payment.paymentDate <= today)
+        .map(payment => payment.paymentDate.slice(0, 7)));
+      // A month with a submitted receipt or an invoice still in term is not yet actionable.
+      for (const payment of open) {
+        if (payment.billImg || payment.paymentDate > today) dueMonths.delete(payment.paymentDate.slice(0, 7));
+      }
+      if (dueMonths.size === 0) return null;
 
-    await notificationService.notifyUser(
-      {
-        title: "Nhắc thanh toán tiền ăn",
-        content: `Bạn còn khoản thanh toán ${Number(payment.amount).toLocaleString("vi-VN")}đ chưa thanh toán. Vui lòng hoàn tất thanh toán.`,
-        url: `/payment/view?id=${payment.id}`,
-        createdBy: null,
-      },
-      payment.userId,
-    );
-    sent += 1;
+      const days = await paymentRepository.getMealLedgerDays(userId, now, connection);
+      const ledger = buildMealLedger(days, payments, today.slice(0, 7));
+      const balance = ledger.months.reduce((total, month) =>
+        total + (dueMonths.has(month.month) ? month.unpaidAmount : 0), 0);
+      return balance > 0 ? {
+        content: `Bạn còn ${currency.format(balance)} tiền ăn đến hạn chưa thanh toán. Vui lòng xem chi tiết trong mục Thanh toán tiền ăn.`,
+        url: "/my-payments",
+      } : null;
+    });
+    if (notification) sent += 1;
   }
 
   console.log(`[paymentReminder] Đã gửi ${sent} thông báo nhắc thanh toán.`);
@@ -83,7 +73,7 @@ function start() {
   cron.schedule(
     "0 9 * * *",
     () => {
-      runPaymentReminder().catch((error) =>
+      return runPaymentReminder().catch((error) =>
         console.error("[paymentReminder] Lỗi:", error),
       );
     },

@@ -263,21 +263,44 @@ class NotificationRepository {
     return Number(rows[0].total) || 0;
   }
 
-  async hasPaymentReminderToday(userId, paymentId) {
-    const [rows] = await pool.query(
-      `
-      SELECT nr.id
-      FROM notification_recipient nr
-      JOIN notification n ON n.id = nr.notification_id
-      WHERE nr.user_id = ?
-        AND n.created_by IS NULL
-        AND n.url = ?
-        AND DATE(n.created_at) = CURDATE()
-      LIMIT 1
-    `,
-      [userId, `/payments/${paymentId}`],
-    );
-    return rows.length > 0;
+  async createPaymentReminderIfDue(userId, title, cutoffDate, prepareReminder) {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [active] = await connection.query(
+        "SELECT id FROM user WHERE id = ? AND status = '1' FOR UPDATE", [userId],
+      );
+      if (!active.length) {
+        await connection.commit();
+        return null;
+      }
+      // Serialize the final balance read with payment confirmation.
+      await connection.query("SELECT id FROM payment WHERE user_id = ? FOR UPDATE", [userId]);
+      const [recent] = await connection.query(`
+        SELECT nr.id
+        FROM notification_recipient nr
+        JOIN notification n ON n.id = nr.notification_id
+        WHERE nr.user_id = ? AND n.created_by IS NULL AND n.title = ?
+          AND n.created_at >= CAST(? AS DATE)
+        LIMIT 1
+      `, [userId, title, cutoffDate]);
+
+      let notification = null;
+      if (!recent.length) {
+        const data = await prepareReminder(connection);
+        if (data) {
+          notification = await this.create({ ...data, title, status: "1", createdBy: null }, connection);
+          await this.addRecipients(notification.id, [userId], connection);
+        }
+      }
+      await connection.commit();
+      return notification;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   }
 
   // Đánh dấu đã xem 1 notification của đúng user đó (không được đánh dấu hộ user khác)

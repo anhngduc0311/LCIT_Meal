@@ -113,9 +113,11 @@ const MyPayments: React.FC = () => {
         }
         setIsUploading(true);
         try {
-            await paymentService.submitProof(uploadPayment.id, selectedFile);
+            const payment = await paymentService.submitProof(uploadPayment.id, selectedFile);
             showNotification(
-                "Đã gửi ảnh xác nhận chuyển tiền. Quản trị viên sẽ kiểm tra và duyệt.",
+                payment.isPaid || payment.status === "paid"
+                    ? "Đã ghi nhận thanh toán và lưu ảnh chuyển khoản."
+                    : "Đã gửi ảnh xác nhận chuyển tiền. Quản trị viên sẽ kiểm tra và duyệt.",
                 "success",
             );
             closeUploadModal();

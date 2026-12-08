@@ -37,7 +37,7 @@ const SettingForm: React.FC<Props> = ({ settings, onSave }) => {
     const handleToggleChange = (key: string, checked: boolean) => {
         setFormValues(prev => ({
             ...prev,
-            [key]: checked
+            [key]: checked ? "1" : "0"
         }));
     };
 
@@ -100,14 +100,16 @@ const SettingForm: React.FC<Props> = ({ settings, onSave }) => {
 
         // For boolean/toggle settings using Switch component
         if (setting.data_type === "boolean" || typeof value === "boolean") {
+            const checked = value === true || value === "1" || value === "true";
             return (
                 <div className="flex items-center justify-between h-full">
                     <div className="flex-1">
                         <p className="font-medium text-gray-900 dark:text-white/90">{setting.display_name}</p>
+                        {setting.description && <p className="text-sm text-gray-500">{setting.description}</p>}
                     </div>
                     <Switch
-                        label={value ? "Bật" : "Tắt"}
-                        defaultChecked={value}
+                        label={checked ? "Bật" : "Tắt"}
+                        checked={checked}
                         onChange={(checked) => handleToggleChange(setting.setting_key, checked)}
                     />
                 </div>

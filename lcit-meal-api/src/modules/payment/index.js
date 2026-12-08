@@ -2,6 +2,7 @@ const PaymentRepository = require("../../repos/PaymentRepository");
 const NotificationRepository = require("../../repos/NotificationRepository");
 const UserRepository = require("../../repos/UserRepository");
 const AuditLogRepository = require("../../repos/AuditLogRepository");
+const SystemSettingRepository = require("../../repos/SystemSettingRepository");
 
 const NotificationService = require("../../services/NotificationService");
 const AuditLogService = require("../../services/AuditLogService");
@@ -29,6 +30,7 @@ const paymentService = new PaymentService(
   paymentRepository,
   notificationService,
   auditLogService,
+  new SystemSettingRepository(),
 );
 
 const paymentController = new PaymentController(paymentService);

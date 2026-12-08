@@ -74,6 +74,7 @@ class MockStore {
   private notifications: NotificationItem[] = [...mockNotifications];
   private holidays: HolidayEvent[] = [...mockHolidays];
   private scheduleConfig: MealScheduleConfig = { ...mockScheduleConfig };
+  private autoConfirmPaymentProof = false;
   private currentUserId: number = 1; // Default to An (employee)
 
   private auditLogs: AuditLogItem[] = [
@@ -642,6 +643,7 @@ class MockStore {
     if (!p) return null;
     p.billImg = billImg;
     this.log('submit_payment_proof', `payment:${id}`, `Người dùng gửi ảnh chuyển khoản cho khoản thu ID ${id}`);
+    if (this.autoConfirmPaymentProof) return this.markPaymentPaid(id);
     this.notify();
     return p;
   }
@@ -772,6 +774,7 @@ class MockStore {
     if (key === 'guest_meal_price') this.scheduleConfig.guestMealPrice = parseInt(value, 10) || 35000;
     if (key === 'registration_close_time') this.scheduleConfig.cutoffTime = value;
     if (key === 'payment_qr_image') this.scheduleConfig.paymentQrImage = value;
+    if (key === 'payment_auto_confirm_proof') this.autoConfirmPaymentProof = value === '1' || value === 'true';
 
     this.log('update_setting', `system_setting:${key}`, `Cập nhật cấu hình ${key} = ${value}`);
     this.notify();
@@ -784,6 +787,7 @@ class MockStore {
 
   getRawSystemSettings(): SystemSettingItem[] {
     return [
+      { id: 6, settingKey: 'payment_auto_confirm_proof', settingValue: this.autoConfirmPaymentProof ? '1' : '0' },
       { id: 1, settingKey: 'meal_price', settingValue: String(this.scheduleConfig.mealPrice), displayName: 'Giá suất ăn cán bộ', description: 'Đơn giá 1 suất ăn trưa chuẩn của cán bộ nhân viên' },
       { id: 2, settingKey: 'guest_meal_price', settingValue: String(this.scheduleConfig.guestMealPrice || 35000), displayName: 'Giá suất ăn khách', description: 'Đơn giá 1 suất ăn cho khách mời đi kèm' },
       { id: 3, settingKey: 'registration_close_time', settingValue: this.scheduleConfig.cutoffTime, displayName: 'Giờ đóng đăng ký & cắt suất', description: 'Thời hạn muộn nhất để báo suất hoặc cắt suất trong ngày' },

@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 require('dotenv').config({ quiet: true });
 const { createPool, compile } = require('../../src/config/postgres');
 // Neon transaction pooling does not allow search_path startup overrides.
@@ -11,6 +13,7 @@ const schema = `appmeal_qa_${Date.now()}_${process.pid}`;
 const adminPool = createPool(process.env.DATABASE_URL);
 let pool, server;
 let checks = 0;
+const uploadedProofs = new Set();
 async function main() {
   assert.deepEqual(compile("SELECT '?' AS literal FROM user WHERE id IN (?) AND username=?", [[1, 2], 'test']),
     { text: 'SELECT \'?\' AS literal FROM "user" WHERE id IN ($1,$2) AND username=$3', values: [1,2,'test'] });
@@ -36,9 +39,11 @@ async function main() {
   const base = `http://127.0.0.1:${server.address().port}`;
   const tokens = {};
   async function req(role, route, method = 'GET', body, status = 200) {
+    const multipart = body instanceof FormData;
     const result = await fetch(`${base}/api${route}`, { method, headers: {
-      'Content-Type': 'application/json', ...(tokens[role] ? { Authorization: `Bearer ${tokens[role]}` } : {}),
-    }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      ...(!multipart ? { 'Content-Type': 'application/json' } : {}),
+      ...(tokens[role] ? { Authorization: `Bearer ${tokens[role]}` } : {}),
+    }, ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }) });
     const json = await result.json();
     assert.equal(result.status, status, `${method} ${route}: ${json.error?.message}`);
     checks++;
@@ -246,11 +251,73 @@ async function main() {
   assert.equal(Number(monthBills[0].amount), 90000); // 1 staff + 2 linked guests; 10 facility guests remain separate.
   assert.equal(Number(monthBills[0].is_paid), 0); checks++;
   assert.equal((await billingRepo.generateMonthlyPayments('2097-12-01', '08:00', users.employee)).created, 0); checks++;
+
+  const settingKey = 'payment_auto_confirm_proof';
+  const settingRoute = `/system-settings/key/${settingKey}`;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7S8AAAAASUVORK5CYII=', 'base64');
+  async function uploadProof(role, invoice, expectedStatus = 200, bytes = png) {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: 'image/png' }), 'receipt.png');
+    const result = await req(role, `/payments/${invoice.id}/proof`, 'POST', form, expectedStatus);
+    if (result?.billImg) uploadedProofs.add(path.basename(result.billImg));
+    return result;
+  }
+  assert.equal((await req('admin', settingRoute)).typedValue, false);
+  await req('employee', settingRoute, 'PUT', { settingValue: '1' }, 403);
+  const pendingInvoice = await req('admin', '/payments', 'POST', { userId: users.employee, paymentDate: '2098-01-31', amount: 25000 }, 201);
+  const pendingProof = await uploadProof('employee', pendingInvoice);
+  assert.equal(pendingProof.status, 'unpaid');
+  assert.equal(pendingProof.isPaid, false);
+  assert.ok(pendingProof.billImg);
+  assert.equal((await req('admin', settingRoute, 'PUT', { settingValue: '1' })).typedValue, true);
+  assert.equal((await req('admin', `/payments/${pendingInvoice.id}`)).isPaid, false);
+  const selfInvoice = await req('admin', '/payments', 'POST', { userId: users.employee, paymentDate: '2098-02-28', amount: 50000, status: 'overdue' }, 201);
+  await uploadProof('manager', selfInvoice, 403);
+  await uploadProof('employee', selfInvoice, 400, Buffer.from('not an image'));
+  const paidProof = await uploadProof('employee', selfInvoice);
+  assert.equal(paidProof.status, 'paid');
+  assert.equal(paidProof.isPaid, true);
+  assert.equal(paidProof.paidAmount, selfInvoice.amount);
+  assert.ok(paidProof.paidAt);
+  assert.ok(paidProof.billImg);
+  await uploadProof('employee', selfInvoice, 409);
+  const saved = await req('admin', `/payments/${selfInvoice.id}`);
+  assert.equal(saved.billImg, paidProof.billImg);
+  assert.equal(saved.paidAt, paidProof.paidAt);
+  assert.equal((await req('admin', settingRoute, 'PUT', { settingValue: '0' })).typedValue, false);
+  assert.equal((await uploadProof('employee', pendingInvoice)).status, 'unpaid');
+
+  const reminderTitle = 'Nhắc thanh toán tiền ăn';
+  const { runPaymentReminder } = require('../../src/jobs/paymentReminderJob');
+  const reminderTime = new Date('2002-04-22T02:00:00Z');
+  const dueInvoice = await req('admin', '/payments', 'POST', { userId: users.employee, paymentDate: '2002-01-31', amount: 20000 }, 201);
+  await req('admin', '/payments', 'POST', { userId: users.employee, paymentDate: '2002-02-28', amount: 9000 }, 201);
+  const managerInvoice = await req('admin', '/payments', 'POST', { userId: users.manager, paymentDate: '2002-01-31', amount: 18000 }, 201);
+  const pendingReview = await req('admin', '/payments', 'POST', { userId: users.employee, paymentDate: '2002-03-31', amount: 40000 }, 201);
+  await uploadProof('employee', pendingReview);
+  await req('admin', '/payments', 'POST', { userId: users.employee, paymentDate: '2002-04-30', amount: 70000 }, 201);
+  const [reminderMeal] = await pool.query("INSERT INTO meal(meal_date,status) VALUES(?,'active')", ['2002-01-08']);
+  await pool.query("INSERT INTO meal_registration(user_id,meal_id,guest_count,status) VALUES(?,?,0,'completed')", [users.employee, reminderMeal.insertId]);
+  const runs = await Promise.all([runPaymentReminder(reminderTime), runPaymentReminder(reminderTime)]);
+  assert.equal(runs.reduce((sum, run) => sum + run.sent, 0), 2);
+  const [reminders] = await pool.query(`SELECT n.id, n.content, nr.user_id
+    FROM notification n JOIN notification_recipient nr ON nr.notification_id = n.id WHERE n.title = ?`, [reminderTitle]);
+  assert.equal(reminders.length, 2);
+  assert.match(reminders.find(row => row.user_id === users.employee).content, /39\.000/);
+  assert.match(reminders.find(row => row.user_id === users.manager).content, /18\.000/);
+  assert.equal((await req('admin', `/payments/${dueInvoice.id}`)).status, 'overdue');
+  assert.equal((await runPaymentReminder(reminderTime)).sent, 0);
+  await pool.query("UPDATE notification SET created_at='2002-04-15 09:00:00' WHERE id IN (?)", [reminders.map(row => row.id)]);
+  await req('admin', `/payments/${managerInvoice.id}/mark-paid`, 'PATCH', {});
+  assert.equal((await runPaymentReminder(reminderTime)).sent, 1); checks++;
+
   await req('admin','/auth/logout','POST',{});
   await req('admin','/users','GET',undefined,401);
   console.log(`PASS ${checks} PostgreSQL checks (isolated schema).`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
+  await Promise.all([...uploadedProofs].map(file =>
+    fs.rm(path.join(__dirname, '../../public/uploads/payment-proofs', file), { force: true })));
   if (server) await new Promise(resolve => server.close(resolve));
   if (pool) await pool.end();
   // Only this run's generated, non-production test schema is removed.

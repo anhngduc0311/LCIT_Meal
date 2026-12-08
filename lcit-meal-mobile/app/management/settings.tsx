@@ -152,8 +152,10 @@ export default function ManagementSettingsScreen() {
   const [closeTime, setCloseTime] = useState('08:00');
   const [completionTime, setCompletionTime] = useState('12:00');
   const [paymentQrUrl, setPaymentQrUrl] = useState('');
+  const [autoConfirmPaymentProof, setAutoConfirmPaymentProof] = useState(false);
 
   const { data: rawSettings = [], refetch: refetchSettings } = useSystemSettings();
+  const autoConfirmSetting = rawSettings.find(s => s.settingKey === 'payment_auto_confirm_proof');
   const { data: daysResponse, refetch: refetchDays } = useMealScheduleDays();
 
   const bulkUpdateMutation = useBulkUpdateSettings();
@@ -187,10 +189,13 @@ export default function ManagementSettingsScreen() {
 
         const qr = rawSettings.find((s) => s.settingKey === 'payment_qr_image');
         if (qr) setPaymentQrUrl(qr.settingValue);
+
+        const value = autoConfirmSetting?.settingValue;
+        setAutoConfirmPaymentProof(value === '1' || value === 'true');
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [rawSettings]);
+  }, [rawSettings, autoConfirmSetting]);
 
   if (!isAdmin) {
     return (
@@ -235,6 +240,7 @@ export default function ManagementSettingsScreen() {
         { settingKey: 'registration_close_time', settingValue: closeTime },
         { settingKey: 'meal_completion_time', settingValue: completionTime },
         { settingKey: 'payment_qr_image', settingValue: paymentQrUrl },
+        ...(autoConfirmSetting ? [{ settingKey: autoConfirmSetting.settingKey, settingValue: autoConfirmPaymentProof ? '1' : '0' }] : []),
       ]);
       Alert.alert('Thành công', 'Đã lưu cấu hình chung của hệ thống.');
     } catch (err: unknown) {
@@ -445,6 +451,22 @@ export default function ManagementSettingsScreen() {
             Hiển thị cho cán bộ quét chuyển khoản khi xem khoản thanh toán
           </Text>
 
+          {autoConfirmSetting && (
+            <View style={styles.dayRow}>
+              <View style={styles.dayInfo}>
+                <Text style={styles.dayName}>Tự xác nhận thanh toán khi gửi ảnh</Text>
+                <Text style={styles.dayNotes}>Khi bật, hệ thống ghi nhận đã thanh toán ngay khi người dùng gửi ảnh, không đối soát với ngân hàng.</Text>
+              </View>
+              <Switch
+                accessibilityLabel="Tự xác nhận thanh toán khi gửi ảnh"
+                value={autoConfirmPaymentProof}
+                onValueChange={setAutoConfirmPaymentProof}
+                disabled={bulkUpdateMutation.isPending}
+                trackColor={{ false: colors.border, true: colors.primaryLight }}
+              />
+            </View>
+          )}
+
           {/* Button tải ảnh QR từ điện thoại */}
           <View style={styles.qrActionSection}>
             <Button
@@ -483,7 +505,7 @@ export default function ManagementSettingsScreen() {
           )}
 
           <Button
-            title="Cập nhật mã QR"
+            title="Lưu cấu hình thanh toán"
             variant="outline"
             size="md"
             style={styles.saveQrBtn}

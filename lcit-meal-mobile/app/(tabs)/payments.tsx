@@ -145,7 +145,7 @@ function PersonalPaymentsScreen() {
     }
 
     try {
-      await submitProofMutation.mutateAsync({
+      const payment = await submitProofMutation.mutateAsync({
         id: selectedPayment.id,
         asset: {
           uri: pickedProof.uri,
@@ -156,7 +156,9 @@ function PersonalPaymentsScreen() {
       });
       Alert.alert(
         'Đã xác nhận chuyển tiền',
-        'Ảnh chuyển khoản đã được gửi lên hệ thống. Quản trị viên sẽ kiểm tra và duyệt khoản thanh toán của bạn.'
+        payment.isPaid || payment.status === 'paid'
+          ? 'Đã ghi nhận thanh toán và lưu ảnh chuyển khoản.'
+          : 'Đã gửi ảnh chuyển khoản. Quản trị viên sẽ kiểm tra và duyệt khoản thanh toán của bạn.'
       );
       handleCloseQr();
     } catch (err: unknown) {
