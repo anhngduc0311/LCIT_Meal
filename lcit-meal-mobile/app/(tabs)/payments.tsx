@@ -53,13 +53,15 @@ import { spacing } from '../../src/theme/spacing';
 import { typography } from '../../src/theme/typography';
 import { radius } from '../../src/theme/radius';
 import { shadows } from '../../src/theme/shadows';
+import { useRouter } from 'expo-router';
 
 export default function PaymentsScreen() {
   const { role } = useAuth();
   return role === 'manager' || role === 'kitchen' ? <ManagementPaymentsScreen /> : <PersonalPaymentsScreen />;
 }
 
-function PersonalPaymentsScreen() {
+export function PersonalPaymentsScreen({ showBack = false }: { showBack?: boolean }) {
+  const router = useRouter();
   const { compact } = useResponsiveLayout();
   const { user } = useAuth();
 
@@ -328,6 +330,8 @@ function PersonalPaymentsScreen() {
       <Header
         title="Thanh toán tiền ăn"
         subtitle="Theo dõi và hoàn tất các khoản thu tiền ăn định kỳ"
+        showBack={showBack}
+        onBack={showBack ? () => router.back() : undefined}
       />
 
       {/* Tổng quan nợ tiền ăn */}

@@ -4,17 +4,21 @@
  */
 
 import React, { useEffect } from 'react';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AppProviders, useAuth } from '../src/providers';
 import { LoadingState } from '../src/components/states';
 import { ErrorBoundary, OfflineBanner } from '../src/components/common';
 import { colors } from '../src/theme/colors';
+import { usePaymentPush } from '../src/hooks/usePaymentPush';
 
 function RootNavigation() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, token, role, useMockData } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const navigationState = useRootNavigationState();
+  usePaymentPush(!isLoading && user && !useMockData && role !== 'kitchen' ? token : null,
+    Boolean(navigationState?.key) && segments[0] !== '(auth)');
 
   useEffect(() => {
     if (isLoading) return;

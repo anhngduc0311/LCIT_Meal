@@ -6,6 +6,7 @@ const SystemSettingRepository = require("../repos/SystemSettingRepository");
 const { SETTING_KEY } = require("../constants/SystemSetting");
 const { vietnamClock } = require("../ultis/monthlyBilling");
 const { buildMealLedger } = require("../ultis/mealLedger");
+const { sendPaymentReminder } = require("../services/paymentPushService");
 
 const paymentRepository = new PaymentRepository();
 const notificationRepository = new NotificationRepository();
@@ -62,7 +63,14 @@ async function runPaymentReminder(now = new Date()) {
         url: "/my-payments",
       } : null;
     });
-    if (notification) sent += 1;
+    if (notification) {
+      sent += 1;
+      try {
+        await sendPaymentReminder(userId, notification.id);
+      } catch (error) {
+        console.warn("[paymentPush] Gửi thông báo đẩy thất bại:", error.message);
+      }
+    }
   }
 
   console.log(`[paymentReminder] Đã gửi ${sent} thông báo nhắc thanh toán.`);

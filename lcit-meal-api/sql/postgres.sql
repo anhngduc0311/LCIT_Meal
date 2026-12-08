@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS notification_recipient (
   is_seen SMALLINT NOT NULL DEFAULT 0 CHECK(is_seen IN (0,1)), seen_at TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_recipient_user ON notification_recipient(user_id,is_seen);
+
+CREATE TABLE IF NOT EXISTS notification_push_device (
+  push_token VARCHAR(128) PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  session_hash VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_notification_push_device_user ON notification_push_device(user_id);
 CREATE TABLE IF NOT EXISTS system_setting (
   id SERIAL PRIMARY KEY, setting_key VARCHAR(100) NOT NULL UNIQUE, setting_value VARCHAR(255),
   display_name VARCHAR(255), data_type VARCHAR(20) NOT NULL DEFAULT 'string', description VARCHAR(255),

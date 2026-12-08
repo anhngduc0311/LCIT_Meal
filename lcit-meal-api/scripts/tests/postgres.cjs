@@ -311,6 +311,39 @@ async function main() {
   await req('admin', `/payments/${managerInvoice.id}/mark-paid`, 'PATCH', {});
   assert.equal((await runPaymentReminder(reminderTime)).sent, 1); checks++;
 
+  const deviceRoute = '/notifications/me/push-device';
+  const pushToken = 'ExpoPushToken[test_payment_device]';
+  const { sendPaymentReminder } = require('../../src/services/paymentPushService');
+  await req(null, deviceRoute, 'PUT', { pushToken }, 401);
+  await req('employee', deviceRoute, 'PUT', { pushToken: 'invalid' }, 400);
+  await req('employee', deviceRoute, 'PUT', { pushToken });
+  await req('manager', deviceRoute, 'DELETE', { pushToken });
+  const expoCalls = [];
+  const mockExpo = async (url, options) => {
+    assert.equal(url, 'https://exp.host/--/api/v2/push/send');
+    expoCalls.push(...JSON.parse(options.body));
+    return new Response(JSON.stringify({ data: [{ status: 'ok' }] }), { status: 200 });
+  };
+  const reminder = reminders.find(row => row.user_id === users.employee);
+  const managerReminder = reminders.find(row => row.user_id === users.manager);
+  await sendPaymentReminder(users.manager, reminder.id, mockExpo);
+  assert.equal(expoCalls.length, 0);
+  await sendPaymentReminder(users.employee, reminder.id, mockExpo);
+  assert.deepEqual(expoCalls[0].data, { type: 'payment_reminder', notificationId: reminder.id });
+  assert.equal(expoCalls[0].to, pushToken);
+  assert.doesNotMatch(expoCalls[0].body, /39\.000/);
+
+  await req('manager', deviceRoute, 'PUT', { pushToken });
+  await sendPaymentReminder(users.employee, reminder.id, mockExpo);
+  assert.equal(expoCalls.length, 1);
+  await sendPaymentReminder(users.manager, reminder.id, mockExpo);
+  assert.equal(expoCalls.length, 1);
+  await sendPaymentReminder(users.manager, managerReminder.id, mockExpo);
+  assert.equal(expoCalls.length, 2);
+  await req('manager', '/auth/logout', 'POST', {});
+  await sendPaymentReminder(users.manager, managerReminder.id, mockExpo);
+  assert.equal(expoCalls.length, 2); checks++;
+
   await req('admin','/auth/logout','POST',{});
   await req('admin','/users','GET',undefined,401);
   console.log(`PASS ${checks} PostgreSQL checks (isolated schema).`);

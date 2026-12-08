@@ -3,6 +3,8 @@ const multer = require("multer");
 
 const ROLE = require("../constants/Role");
 const AppError = require("../ultis/AppError");
+const ApiResponse = require("../ultis/ApiResponse");
+const paymentPushService = require("../services/paymentPushService");
 
 const receiveImage = multer({
   storage: multer.memoryStorage(),
@@ -27,6 +29,16 @@ const notificationRoutes = (notificationController, authMiddleware, authorize) =
 
   // GET /api/notifications/me?unseen=1
   router.get("/me", authorize(...ROLE.STAFF_ROLES), notificationController.listMine);
+
+  router.put("/me/push-device", authorize(...ROLE.STAFF_ROLES), async (req, res) => {
+    await paymentPushService.registerDevice(req.user.id, req.token, req.body?.pushToken);
+    return ApiResponse.success(res);
+  });
+
+  router.delete("/me/push-device", authorize(...ROLE.STAFF_ROLES), async (req, res) => {
+    await paymentPushService.unregisterDevice(req.user.id, req.token, req.body?.pushToken);
+    return ApiResponse.success(res);
+  });
 
   // GET /api/notifications/me/unseen-count
   router.get(

@@ -16,6 +16,7 @@ const conflictColumns = {
   meal_guest_count: 'meal_id, facility_id',
   meal: 'meal_date', meal_registration: 'user_id, meal_id',
   system_setting: 'setting_key', meal_schedule_config: 'day_of_week',
+  notification_push_device: 'push_token',
 };
 
 // Transitional repository boundary: parameterized queries and transaction/result
