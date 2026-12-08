@@ -17,7 +17,7 @@ const getDefaultApiUrl = () => {
 
 export const env = {
   appName: 'LCIT Meal',
-  appVersion: '1.0.0',
+  appVersion: '1.0.1',
   apiBaseUrl: getDefaultApiUrl(),
   // Mặc định kết nối API thật, tắt chế độ mock
   defaultUseMock: process.env.EXPO_PUBLIC_USE_MOCK === 'true',
